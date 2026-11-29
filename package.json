@@ -1,0 +1,11 @@
+{
+  "name": "mois-sans",
+  "version": "1.0.0",
+  "description": "PWA pour un mois sans sucre / sans malbouffe, avec défi à plusieurs",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": { "node": ">=18" }
+}
