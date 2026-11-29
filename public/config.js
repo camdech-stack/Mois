@@ -3,5 +3,5 @@
 // Ne mets JAMAIS ici la clé « service_role ».
 window.MOIS_CONFIG = {
   SUPABASE_URL: '',      // ex : https://abcdxyz.supabase.co
-  SUPABASE_ANON_KEY: ''  // clé « anon » / « publishable »
+  SUPABASE_ANON_KEY: 'sb_publishable_oYaH56Zog7inPEx7irW4MQ_ptoY-oQl'  // clé « anon » / « publishable »
 };
