@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mois Sans – sans sucre, sans malbouffe</title>
+<meta name="description" content="Relève le défi d'un mois sans sucre ni malbouffe : suivi, économies, bénéfices santé, recettes et défi à plusieurs.">
+<meta name="theme-color" content="#1230d9">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mois Sans">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <main id="view" aria-live="polite"></main>
+  <button id="fab" class="fab" data-act="craving" aria-label="J'ai envie de craquer">
+    <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="13" cy="12" r="8"/><path d="M10 10v.01M15.5 10v.01M10 15.5c1-1.2 4-1.2 5 0M3 4v6M3 14v.01"/></svg>
+    <span>J’ai envie<br>de craquer</span>
+  </button>
+  <nav id="tabs" class="tabs" aria-label="Navigation principale"></nav>
+</div>
+<div id="overlay" class="overlay" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<noscript>Cette application nécessite JavaScript.</noscript>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
