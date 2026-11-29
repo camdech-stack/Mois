@@ -200,3 +200,8 @@ grant execute on function public.leave_group(uuid)    to authenticated;
 grant execute on function public.post_message(uuid, text) to authenticated;
 grant execute on function public.get_my_groups()      to authenticated;
 grant execute on function public.delete_account()     to authenticated;
+
+-- ========== Accès à la table profiles (lecture de son propre profil, limitée par la policy RLS) ==========
+-- Nécessaire si « Grant API access to new tables automatically » est décoché à la création du projet.
+grant usage on schema public to authenticated;
+grant select on public.profiles to authenticated;
