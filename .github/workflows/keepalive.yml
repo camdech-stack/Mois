@@ -1,0 +1,13 @@
+# Évite la mise en pause du projet Supabase gratuit (inactivité d'une semaine).
+# Nécessite les secrets de dépôt SUPABASE_URL et SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions).
+name: Keep Supabase awake
+on:
+  schedule: [{ cron: '17 6 * * *' }]
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test -n "${{ secrets.SUPABASE_URL }}" || { echo "Secrets absents, rien à faire"; exit 0; }
+          curl -fsS "${{ secrets.SUPABASE_URL }}/rest/v1/" -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" -o /dev/null

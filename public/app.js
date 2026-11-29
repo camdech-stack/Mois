@@ -4,7 +4,7 @@
   const D = window.DATA;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const KEY = 'mois_state_v1', TOK = 'mois_token_v1', USR = 'mois_user_v1', PENDING = 'mois_pending_code';
+  const KEY = 'mois_state_v1', PENDING = 'mois_pending_code';
   const DAY = 864e5;
   const MODES = {
     sucre: { label: 'Sans sucre', emoji: '🍬' },
@@ -26,7 +26,7 @@
     return defaults();
   }
   let state = load();
-  let user = (() => { try { return JSON.parse(store.get(USR)); } catch (_) { return null; } })();
+  let user = null;   // { id, name, email } quand connecté
   let syncTimer = null, syncStatus = '';
   function save(touch = true) {
     if (touch) state.updatedAt = Date.now();
@@ -77,44 +77,50 @@
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
   const addEvent = (type, extra) => { state.events.push(Object.assign({ t: new Date().toISOString(), type }, extra)); };
 
-  /* ---------- API / synchronisation ---------- */
-  async function api(path, opts = {}) {
-    const t = store.get(TOK);
-    const r = await fetch('/api' + path, { method: opts.method || 'GET',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, t ? { Authorization: 'Bearer ' + t } : {}),
-      body: opts.body ? JSON.stringify(opts.body) : undefined });
-    let j = {}; try { j = await r.json(); } catch (_) {}
-    if (!r.ok) { const e = new Error(j.error || 'Erreur réseau'); e.status = r.status; throw e; }
-    return j;
+  /* ---------- Supabase : comptes, synchronisation, groupes ---------- */
+  const CFG = window.MOIS_CONFIG || {};
+  const sb = (window.supabase && CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY)
+    ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } })
+    : null;
+  const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(frErr(error)); return data; };
+  function frErr(e) {
+    const m = e.message || '';
+    if (/Invalid login credentials/i.test(m)) return 'E-mail ou mot de passe incorrect';
+    if (/already registered/i.test(m)) return 'Un compte existe déjà avec cet e-mail';
+    if (/Password should be at least/i.test(m)) return 'Mot de passe : 8 caractères minimum';
+    if (/rate limit|too many/i.test(m)) return 'Trop de tentatives, réessaie dans quelques minutes.';
+    if (/Email not confirmed/i.test(m)) return 'Confirme ton e-mail (lien reçu par mail) avant de te connecter.';
+    if (/fetch|network/i.test(m)) return 'Connexion impossible. Es-tu en ligne ?';
+    return m || 'Erreur';
   }
+  const asUser = u => u ? { id: u.id, email: u.email, name: (u.user_metadata && u.user_metadata.name) || (u.email || '').split('@')[0] } : null;
   function scheduleSync() {
-    if (!store.get(TOK)) return;
+    if (!sb || !user) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(pushState, 1200);
   }
   async function pushState() {
-    if (!store.get(TOK)) return;
+    if (!sb || !user) return;
+    const s = summary();
     try {
-      await api('/state', { method: 'PUT', body: { state, summary: summary(), name: state.name || undefined } });
+      await rpc('save_profile', { p_name: state.name || user.name, p_state: state, p_start: s.startDate, p_best: s.best, p_saved: s.saved, p_items: s.items, p_mode: s.mode });
       syncStatus = 'ok';
-    } catch (e) {
-      if (e.status === 401) logoutLocal(); else syncStatus = 'offline';
-    }
+    } catch (e) { syncStatus = 'offline'; }
     if (route() === 'account') render();
   }
-  function logoutLocal() { store.del(TOK); store.del(USR); user = null; }
-  function adoptAuth(res) {
-    store.set(TOK, res.token); user = res.user; store.set(USR, JSON.stringify(user));
+  async function afterLogin(u) {
+    user = asUser(u);
     if (!state.name) state.name = user.name;
-    const srv = res.state;
+    let srv = null;
+    try { const { data } = await sb.from('profiles').select('state').eq('id', user.id).maybeSingle(); srv = data && data.state; } catch (_) {}
     if (srv && srv.startDate) {
-      const hasLocal = !!state.startDate;
-      const useServer = !hasLocal || (srv.updatedAt > state.updatedAt &&
+      const useServer = !state.startDate || (srv.updatedAt > state.updatedAt &&
         confirm('Ce compte contient déjà un défi en cours.\n\nOK : utiliser les données du compte.\nAnnuler : garder les données de ce téléphone (elles remplaceront celles du compte).'));
-      if (useServer) { state = Object.assign(defaults(), srv); }
+      if (useServer) state = Object.assign(defaults(), srv);
     }
     save();
   }
+  async function signOutLocal() { try { if (sb) await sb.auth.signOut(); } catch (_) {} user = null; groups = null; }
 
   /* ---------- Routage ---------- */
   const route = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || 'home');
@@ -304,7 +310,8 @@
   let groups = null, groupErr = '', groupLoading = false;
   function group() {
     const head = `<div class="page-head"><h1>Défi à plusieurs</h1></div>`;
-    if (!store.get(TOK)) {
+    if (!sb) return head + `<div class="wrap" style="padding-top:18px"><div class="card"><p>Le défi à plusieurs n’est pas encore activé sur cette version de l’appli.</p></div></div>`;
+    if (!user) {
       return head + `<div class="wrap" style="padding-top:18px"><div class="card stack"><div style="font-size:48px">👥</div><h2>Relevez le défi ensemble</h2>
         <p>Crée un compte pour sauvegarder tes données, puis crée un groupe (famille, amis, collègues) ou rejoins-en un avec un code. Vous voyez les jours tenus de chacun, vous vous encouragez et le classement vous motive.</p>
         <p class="muted small">Seuls ton pseudo et tes statistiques (jours, économies) sont visibles par les membres de tes groupes.</p>
@@ -335,15 +342,15 @@
   }
   group.after = async () => {
     const code = routeParams().get('code') || store.get(PENDING);
-    if (code && store.get(TOK)) {
+    if (code && user) {
       store.del(PENDING); history.replaceState(null, '', '#/group');
-      try { await api('/groups/join', { method: 'POST', body: { code } }); toast('Groupe rejoint 🎉'); groups = null; render(); } catch (e) { groupErr = e.message; render(); }
+      try { await rpc('join_group', { p_code: code }); toast('Groupe rejoint 🎉'); groups = null; render(); } catch (e) { groupErr = e.message; render(); }
     }
   };
   async function loadGroups() {
     if (groupLoading) return; groupLoading = true;
-    try { groups = (await api('/groups')).groups; groupErr = ''; await pushState(); groups = (await api('/groups')).groups; }
-    catch (e) { groupErr = e.status === 401 ? 'Session expirée, reconnecte-toi.' : 'Impossible de charger les groupes (connexion ?).'; if (e.status === 401) logoutLocal(); }
+    try { await pushState(); groups = await rpc('get_my_groups'); groupErr = ''; }
+    catch (e) { groupErr = 'Impossible de charger les groupes : ' + e.message; }
     groupLoading = false;
     if (route() === 'group') render();
   }
@@ -353,7 +360,9 @@
   function account() {
     const head = `<div class="page-head"><h1>Compte</h1></div><div class="wrap" style="padding-top:18px">`;
     let acc;
-    if (store.get(TOK) && user) {
+    if (!sb) {
+      acc = `<div class="card"><h2>Comptes indisponibles</h2><p class="muted" style="margin:0">Cette version fonctionne sans compte : tes données restent sur cet appareil. Utilise « Exporter » ci-dessous pour les sauvegarder.</p></div>`;
+    } else if (user) {
       acc = `<div class="card stack"><h2>Bonjour ${esc(user.name)} 👋</h2><p class="muted" style="margin:0">${esc(user.email)}</p>
         <p class="small" style="margin:0">${syncStatus === 'offline' ? '⚠️ Hors-ligne : synchronisation en attente' : '✅ Données sauvegardées sur ton compte'}</p>
         <button class="btn alt block" data-act="syncNow">Synchroniser maintenant</button>
@@ -376,7 +385,7 @@
         <button class="btn alt block" data-act="export">⬇️ Exporter mes données</button>
         <label class="btn alt block" style="cursor:pointer">⬆️ Importer une sauvegarde<input type="file" accept="application/json" data-change="import" hidden></label>
         <button class="btn ghost block" data-act="reset" style="color:var(--red);border-color:var(--red)">Tout effacer sur cet appareil</button>
-        ${store.get(TOK) ? '<button class="btn ghost block" data-act="deleteAccount" style="color:var(--red);border-color:var(--red)">Supprimer mon compte</button>' : ''}</div>
+        ${user ? '<button class="btn ghost block" data-act="deleteAccount" style="color:var(--red);border-color:var(--red)">Supprimer mon compte</button>' : ''}</div>
       <div class="card"><h3>Installer l’application</h3><p class="muted small" style="margin:8px 0 0">Sur iPhone : Partager → « Sur l’écran d’accueil ». Sur Android / Chrome : menu ⋮ → « Installer l’application ».</p>
         <p class="muted small">Mois Sans est un outil de motivation, pas un dispositif médical. En cas de troubles du comportement alimentaire, de diabète ou de doute, parle-en à un professionnel de santé.</p></div></div>`;
   }
@@ -545,11 +554,11 @@
       case 'calPrev': calMonth = calMonth.m ? { y: calMonth.y, m: calMonth.m - 1 } : { y: calMonth.y - 1, m: 11 }; render(); break;
       case 'calNext': calMonth = calMonth.m < 11 ? { y: calMonth.y, m: calMonth.m + 1 } : { y: calMonth.y + 1, m: 0 }; render(); break;
       case 'authTab': authTab = d.v; authErr = ''; render(); break;
-      case 'logout': try { await api('/logout', { method: 'POST' }); } catch (_) {} logoutLocal(); groups = null; render(); break;
+      case 'logout': await signOutLocal(); render(); break;
       case 'syncNow': await pushState(); toast(syncStatus === 'ok' ? 'Synchronisé ✅' : 'Hors-ligne'); render(); break;
       case 'deleteAccount':
         if (confirm('Supprimer définitivement ton compte et ses données en ligne ? Les données de ce téléphone sont conservées.')) {
-          try { await api('/me', { method: 'DELETE' }); logoutLocal(); groups = null; toast('Compte supprimé'); } catch (er) { toast(er.message); }
+          try { await rpc('delete_account'); await signOutLocal(); toast('Compte supprimé'); } catch (er) { toast(er.message); }
           render();
         } break;
       case 'export': {
@@ -568,7 +577,7 @@
         else { try { await navigator.clipboard.writeText(text + ' ' + url); toast('Invitation copiée 📋'); } catch (_) { toast('Code : ' + g.code); } }
         break; }
       case 'leaveGroup':
-        if (confirm('Quitter ce groupe ?')) { try { await api(`/groups/${d.id}/leave`, { method: 'POST' }); groups = null; render(); } catch (er) { toast(er.message); } } break;
+        if (confirm('Quitter ce groupe ?')) { try { await rpc('leave_group', { p_group: d.id }); groups = null; render(); } catch (er) { toast(er.message); } } break;
     }
   });
 
@@ -588,13 +597,22 @@
           save(); closeSheet(); render(); break; }
         case 'auth': {
           authErr = '';
-          const res = await api(authTab === 'register' ? '/register' : '/login', { method: 'POST', body: v });
-          adoptAuth(res); groups = null; toast('Connecté ✅');
+          if (authTab === 'register') {
+            const { data, error } = await sb.auth.signUp({ email: v.email.trim(), password: v.password, options: { data: { name: (v.name || '').trim().slice(0, 30) } } });
+            if (error) throw new Error(frErr(error));
+            if (!data.session) { authErr = '✉️ Compte créé ! Clique sur le lien reçu par e-mail pour le confirmer, puis connecte-toi.'; authTab = 'login'; render(); break; }
+            await afterLogin(data.user);
+          } else {
+            const { data, error } = await sb.auth.signInWithPassword({ email: v.email.trim(), password: v.password });
+            if (error) throw new Error(frErr(error));
+            await afterLogin(data.user);
+          }
+          groups = null; toast('Connecté ✅');
           if (store.get(PENDING)) go('group'); else render();
           break; }
-        case 'gcreate': { const r = await api('/groups', { method: 'POST', body: { name: v.name } }); groups = null; toast('Groupe créé 🎉 Code : ' + r.group.code); render(); break; }
-        case 'gjoin': { await api('/groups/join', { method: 'POST', body: { code: v.code } }); groups = null; toast('Groupe rejoint 🎉'); render(); break; }
-        case 'msg': { const r = await api(`/groups/${f.dataset.id}/messages`, { method: 'POST', body: { text: v.text } }); groups = groups.map(g => g.id === r.group.id ? r.group : g); render(); break; }
+        case 'gcreate': { const r = await rpc('create_group', { p_name: v.name }); groups = null; toast('Groupe créé 🎉 Code : ' + r.code); render(); break; }
+        case 'gjoin': { await rpc('join_group', { p_code: v.code }); groups = null; toast('Groupe rejoint 🎉'); render(); break; }
+        case 'msg': { await rpc('post_message', { p_group: f.dataset.id, p_text: v.text }); groups = await rpc('get_my_groups'); render(); break; }
       }
     } catch (err) {
       if (f.dataset.form === 'auth') { authErr = err.message; render(); } else toast(err.message);
@@ -626,13 +644,18 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateLive(); if (route() === 'home') checkMilestone(); } });
 
   // Lien d'invitation : #/group?code=XXXXXX
-  if (route() === 'group' && routeParams().get('code') && !store.get(TOK)) { store.set(PENDING, routeParams().get('code').toUpperCase()); go('account'); authTab = 'register'; }
+  if (sb && route() === 'group' && routeParams().get('code') && !user) { store.set(PENDING, routeParams().get('code').toUpperCase()); go('account'); authTab = 'register'; }
   render();
   if (!state.welcomed && !state.startDate && route() === 'home') {
     state.welcomed = true; save(false);
     sheet(`<div style="font-size:56px">🥦</div><h2>Bienvenue !</h2><p>Relève le défi d’un mois sans sucre et/ou sans malbouffe. En 2 minutes, un petit diagnostic pour personnaliser tes économies et tes conseils.</p>
       <div class="stack"><button class="btn block" data-act="diag">📝 Faire mon diagnostic</button><button class="btn alt block" data-act="startNow">Commencer directement</button></div>`);
   }
-  if (store.get(TOK) && user) pushState();
+  if (sb) {
+    sb.auth.getSession().then(({ data }) => {
+      if (data.session) { user = asUser(data.session.user); pushState(); if (route() === 'account' || route() === 'group') render(); }
+    }).catch(() => {});
+    sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { user = null; groups = null; } else if (session && !user) user = asUser(session.user); });
+  }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
